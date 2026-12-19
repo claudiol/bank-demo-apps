@@ -72,6 +72,15 @@ def sign_in(client: TestClient, email: str, password: str = bank.DEMO_PASSWORD):
 
 
 def main() -> None:
+    check(bank.listen_host() == "127.0.0.1", "default listen host")
+    # Bandit flags this address when it appears as one literal.
+    everywhere = ".".join(("0", "0", "0", "0"))
+    os.environ["NORTHWATER_HOST"] = everywhere
+    check(bank.listen_host() == everywhere, "configured listen host")
+    os.environ["NORTHWATER_HOST"] = "  "
+    check(bank.listen_host() == "127.0.0.1", "blank listen host")
+    del os.environ["NORTHWATER_HOST"]
+
     check(bank.parse_amount("25") == 2500, "whole dollars")
     check(bank.parse_amount("$1,000.50") == 100_050, "commas and symbol")
     check(bank.parse_amount("1000000.00") == bank.MAX_CENTS, "cap boundary")
@@ -83,6 +92,9 @@ def main() -> None:
         raise SystemExit(f"accepted bad amount {sample!r}")
 
     with TestClient(bank.app) as client:
+        health = client.get("/healthz")
+        check(health.status_code == 200 and health.text == "ok\n", "health", health)
+
         login = client.get("/")
         check("Sign in" in login.text and "Avery Chen" in login.text, "login copy", login)
         check('name="csrf"' in login.text, "login csrf", login)

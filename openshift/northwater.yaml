@@ -1,0 +1,345 @@
+# Northwater on OpenShift. From the repository root, with `oc` logged in:
+#
+#   oc new-project northwater
+#   oc apply -f openshift/northwater.yaml
+#   oc start-build northwater-python --from-dir=. --follow
+#   oc start-build northwater-java --from-dir=. --follow
+#   oc get route
+#
+# `--from-dir=.` uploads this checkout. Each BuildConfig then uses its contextDir,
+# so the command has to be run from the repository root. A later
+# `oc start-build northwater-python` clones the Git URI below instead.
+# SQLite cannot be shared. Each deployment has one replica, and its ledger
+# lives on an emptyDir that is removed when the pod is replaced.
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: northwater-python
+  labels:
+    app: northwater-python
+    app.kubernetes.io/part-of: northwater
+spec:
+  lookupPolicy:
+    local: true
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: northwater-python
+  labels:
+    app: northwater-python
+    app.kubernetes.io/part-of: northwater
+spec:
+  source:
+    type: Git
+    git:
+      uri: https://github.com/claudiol/bank-demo-apps.git
+      ref: main
+    contextDir: northwater
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: Dockerfile
+      forcePull: true
+  output:
+    to:
+      kind: ImageStreamTag
+      name: northwater-python:latest
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  successfulBuildsHistoryLimit: 2
+  failedBuildsHistoryLimit: 2
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: northwater-python
+  labels:
+    app: northwater-python
+    app.kubernetes.io/part-of: northwater
+  annotations:
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"northwater-python:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"northwater\")].image"}]'
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: northwater-python
+  template:
+    metadata:
+      labels:
+        app: northwater-python
+        app.kubernetes.io/part-of: northwater
+    spec:
+      containers:
+        - name: northwater
+          image: northwater-python:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8080"
+            - name: NORTHWATER_HOST
+              value: "0.0.0.0"
+            - name: NORTHWATER_DB
+              value: /opt/app-root/src/data/northwater.db
+            - name: HOME
+              value: /tmp
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: data
+              mountPath: /opt/app-root/src/data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: northwater-python
+  labels:
+    app: northwater-python
+    app.kubernetes.io/part-of: northwater
+spec:
+  selector:
+    app: northwater-python
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: northwater-python
+  labels:
+    app: northwater-python
+    app.kubernetes.io/part-of: northwater
+spec:
+  to:
+    kind: Service
+    name: northwater-python
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: northwater-java
+  labels:
+    app: northwater-java
+    app.kubernetes.io/part-of: northwater
+spec:
+  lookupPolicy:
+    local: true
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: northwater-java
+  labels:
+    app: northwater-java
+    app.kubernetes.io/part-of: northwater
+spec:
+  source:
+    type: Git
+    git:
+      uri: https://github.com/claudiol/bank-demo-apps.git
+      ref: main
+    contextDir: northwater-java
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: Dockerfile
+      forcePull: true
+  output:
+    to:
+      kind: ImageStreamTag
+      name: northwater-java:latest
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  successfulBuildsHistoryLimit: 2
+  failedBuildsHistoryLimit: 2
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: northwater-java
+  labels:
+    app: northwater-java
+    app.kubernetes.io/part-of: northwater
+  annotations:
+    image.openshift.io/triggers: '[{"from":{"kind":"ImageStreamTag","name":"northwater-java:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"northwater\")].image"}]'
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: northwater-java
+  template:
+    metadata:
+      labels:
+        app: northwater-java
+        app.kubernetes.io/part-of: northwater
+    spec:
+      containers:
+        - name: northwater
+          image: northwater-java:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8080"
+            - name: NORTHWATER_HOST
+              value: "0.0.0.0"
+            - name: NORTHWATER_DB
+              value: /deployments/data/northwater.db
+            - name: JAVA_APP_JAR
+              value: /deployments/northwater.jar
+            - name: JAVA_OPTS_APPEND
+              value: --enable-native-access=ALL-UNNAMED
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: data
+              mountPath: /deployments/data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: northwater-java
+  labels:
+    app: northwater-java
+    app.kubernetes.io/part-of: northwater
+spec:
+  selector:
+    app: northwater-java
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: northwater-java
+  labels:
+    app: northwater-java
+    app.kubernetes.io/part-of: northwater
+spec:
+  to:
+    kind: Service
+    name: northwater-java
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

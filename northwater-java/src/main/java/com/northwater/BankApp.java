@@ -87,6 +87,7 @@ public final class BankApp {
                     ctx.header("Cache-Control", "no-store");
                 }
             });
+            routes.get("/healthz", this::health);
             routes.get("/favicon.ico", this::favicon);
             routes.get("/", this::home);
             routes.post("/login", this::login);
@@ -127,6 +128,11 @@ public final class BankApp {
         cookie.setPath("/");
         cookie.setMaxAge(8 * 60 * 60);
         return sessions;
+    }
+
+    private void health(Context ctx) {
+        ctx.contentType("text/plain; charset=UTF-8");
+        ctx.result("ok\n");
     }
 
     private void favicon(Context ctx) throws Exception {
