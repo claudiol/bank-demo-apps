@@ -66,7 +66,9 @@ fi
 
 ready=
 for _ in $(seq 1 90); do
-  if curl -fsS "http://127.0.0.1:${port}/healthz" 2>/dev/null | grep -qx 'ok'; then
+  # Command substitution strips the trailing newline, so the body "ok\n" compares as ok.
+  # A pipe into grep -q returns 141 under pipefail when grep closes early.
+  if [ "$(curl -fsS "http://127.0.0.1:${port}/healthz" 2>/dev/null || true)" = ok ]; then
     ready=yes
     break
   fi
@@ -79,15 +81,22 @@ fi
 
 curl -fsS -o /dev/null "http://127.0.0.1:${port}/static/app.css"
 page=$(curl -fsS -c "$cookies" "http://127.0.0.1:${port}/")
-printf '%s' "$page" | grep -q "Sign in"
+grep -q "Sign in" <<<"$page"
 csrf=$(printf '%s' "$page" | python3 -c 'import re,sys; html=sys.stdin.read(); match=re.search(r"""name="csrf" value="([^"]+)""", html); sys.exit("csrf missing") if match is None else print(match.group(1))')
 home=$(curl -fsS -c "$cookies" -b "$cookies" -L \
   --data-urlencode "csrf=${csrf}" \
   --data-urlencode "email=avery@northwater.demo" \
   --data-urlencode "password=northwater" \
   "http://127.0.0.1:${port}/login")
-printf '%s' "$home" | grep -q "Everyday Checking"
+grep -q "Everyday Checking" <<<"$home"
 
 if [ "$kind" = java ]; then
-  "$runtime" exec "$name" sh -c 'for f in /proc/[0-9]*/cmdline; do tr "\0" " " < "$f"; echo; done' | grep -q -- '--enable-native-access=ALL-UNNAMED'
+  cmdlines=$("$runtime" exec "$name" sh -c 'for f in /proc/[0-9]*/cmdline; do tr "\0" " " < "$f"; echo; done')
+  case "$cmdlines" in
+    *--enable-native-access=ALL-UNNAMED*) ;;
+    *)
+      echo "java process is missing --enable-native-access=ALL-UNNAMED" >&2
+      exit 1
+      ;;
+  esac
 fi
