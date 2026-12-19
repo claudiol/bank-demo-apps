@@ -19,7 +19,7 @@ Each implementation has its own database. They do not share sessions or balances
 
 ## Build and run
 
-Both programs listen only on this machine. Sign in as Avery Chen (`avery@northwater.demo`) or Jordan Hale (`jordan@northwater.demo`). The password is `northwater`. `PORT` changes the listen port. `NORTHWATER_DB` changes the ledger file. The first start creates that file and loads the demonstration books.
+Both programs listen on this machine by default. Sign in as Avery Chen (`avery@northwater.demo`) or Jordan Hale (`jordan@northwater.demo`). The password is `northwater`. `PORT` changes the listen port. `NORTHWATER_HOST` changes the listen address and defaults to `127.0.0.1`. `NORTHWATER_DB` changes the ledger file. The first start creates that file and loads the demonstration books.
 
 ### Java
 
@@ -77,9 +77,44 @@ grype sbom:reports/sbom.cdx.json -o table
 grype sbom:reports/sbom.cdx.json -o json --file reports/grype.json
 ```
 
+## OpenShift
+
+Each implementation has its own build, deployment, service, and route. The routes do not share a ledger. The manifests are in `openshift/northwater.yaml`. The cluster must allow Docker strategy builds, and the Java build needs outbound access to Maven Central.
+
+The container listens on port 8080. `NORTHWATER_HOST` is `0.0.0.0` in the image, which is what lets the route reach the pod. Sign-in is unchanged. A probe requests `/healthz`, which returns `ok` and does not need a session.
+
+SQLite stays on an empty directory inside the pod. That directory disappears when the pod is replaced, and the next start loads the demonstration books again. One replica is the limit. A second pod would have its own ledger. A new pod also has a new session, so the customer signs in again. The process runs as whatever uid OpenShift assigns, in group 0, with a read-only root filesystem. The ledger directory and `/tmp` are the writable mounts.
+
+The Python image is `registry.access.redhat.com/ubi9/python-314`, which is newer than the 3.13 requirement. The Java image builds with `registry.access.redhat.com/ubi9/openjdk-25` and runs on `registry.access.redhat.com/ubi9/openjdk-25-runtime`. The runtime keeps the image’s memory settings and adds `--enable-native-access=ALL-UNNAMED` so the SQLite driver can load.
+
+From a checkout of this repository, with `oc` logged in:
+
+```bash
+oc new-project northwater
+oc apply -f openshift/northwater.yaml
+oc start-build northwater-python --from-dir=. --follow
+oc start-build northwater-java --from-dir=. --follow
+oc get route
+```
+
+Run the `start-build` commands from the repository root. `--from-dir=.` uploads this checkout, and each build then uses its own subdirectory. That includes files that are not on GitHub yet. Until the build finishes, the pod has no image to pull.
+
+`oc start-build northwater-python` and `oc start-build northwater-java`, without `--from-dir`, clone `https://github.com/claudiol/bank-demo-apps` at `main`. Change `spec.source.git` in the manifest for another remote or ref.
+
+Open the route host in a browser. The route terminates TLS at the edge and redirects HTTP to HTTPS.
+
+To build the images and sign in once before involving a cluster:
+
+```bash
+bash openshift/verify-image.sh python
+bash openshift/verify-image.sh java
+```
+
+The script uses `docker` unless `CONTAINER_RUNTIME` names another engine. It runs each container as uid `1000860000`, group 0, with a read-only root and the same memory limit as the deployment.
+
 ## Continuous integration
 
-A push or a pull request starts the Python, Java, and secret-scanning jobs together. A newer push to the same branch cancels the run already in progress. Pull requests also get a dependency review. The Python Grype scan uploads its report and does not fail the job. The Java scan fails the job when it finds a high or critical issue.
+A push or a pull request starts the Python, Java, image, and secret-scanning jobs together. A newer push to the same branch cancels the run already in progress. Pull requests also get a dependency review. The Python Grype scan uploads its report and does not fail the job. The Java scan fails the job when it finds a high or critical issue. The image jobs build the OpenShift Dockerfiles and request `/healthz` and a signed-in overview from each container. They do not push the images.
 
 Renovate runs every Monday and opens one pull request for the Java dependency updates. Run it sooner from the Actions tab with **Renovate**. Pull requests opened by that workflow use the repository token, so the CI workflow does not start on them by itself. The Renovate GitHub App avoids that limit.
 
@@ -87,6 +122,8 @@ Renovate runs every Monday and opens one pull request for the Java dependency up
 flowchart TB
   trigger["Push or pull request"] --> python
   trigger --> java
+  trigger --> pythonImage
+  trigger --> javaImage
   trigger --> secrets
   pr["Pull request"] --> review
 
@@ -109,6 +146,18 @@ flowchart TB
     j3 --> j4["Jar serves the sign-in page"]
     j4 --> j5["Grype report, fail on high or critical"]
     j5 --> j6["Artifact java-supply-chain"]
+  end
+
+  subgraph pythonImage [Python image]
+    direction TB
+    pi1["Build northwater/Dockerfile"] --> pi2["Arbitrary uid, read-only root, 512Mi"]
+    pi2 --> pi3["/healthz, sign-in, and the overview"]
+  end
+
+  subgraph javaImage [Java image]
+    direction TB
+    ji1["Build northwater-java/Dockerfile"] --> ji2["Arbitrary uid, read-only root, 768Mi"]
+    ji2 --> ji3["/healthz, sign-in, the overview, and the SQLite native flag"]
   end
 
   subgraph secrets [Secrets]
@@ -178,7 +227,7 @@ flowchart LR
 
 **Ledger.** This is the only place that reads and writes money. Amounts are integer cents. An account balance is stored on the account and must match the running total of that account’s transactions. On startup the ledger opens the SQLite file, turns on foreign keys and write-ahead logging, and loads the demonstration books if the file is new or from an older seed.
 
-**SQLite file.** One local file holds the whole bank. The path can be changed with `NORTHWATER_DB`. The port can be changed with `PORT`.
+**SQLite file.** One local file holds the whole bank. The path can be changed with `NORTHWATER_DB`. The port can be changed with `PORT`. The listen address can be changed with `NORTHWATER_HOST`.
 
 ## What the ledger stores
 
@@ -206,6 +255,6 @@ The pending transfer lives only in the session. The ledger is unchanged until co
 
 ## Boundaries
 
-The process binds to this machine. There is no separate API service, message queue, identity provider, or payment gateway. Sign-in is a cookie session that lasts up to eight hours. Each form carries a token that must match the session.
+By default the process binds to this machine. `NORTHWATER_HOST` can open it to other machines; the OpenShift image sets that to `0.0.0.0`. There is no separate API service, message queue, identity provider, or payment gateway. Sign-in is a cookie session that lasts up to eight hours. Each form carries a token that must match the session.
 
 The two demonstration customers can see their own accounts and a receipt for a transfer they sent or received. They cannot open each other’s statements.

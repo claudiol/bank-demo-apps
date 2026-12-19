@@ -17,7 +17,7 @@ from typing import TypeGuard
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -177,6 +177,11 @@ class FormError(Exception):
 
 def db_path() -> Path:
     return Path(os.environ.get("NORTHWATER_DB", ROOT / "data" / "northwater.db"))
+
+
+def listen_host() -> str:
+    configured = os.environ.get("NORTHWATER_HOST", "").strip()
+    return configured or "127.0.0.1"
 
 
 def load_secret() -> str:
@@ -1240,6 +1245,11 @@ app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 templates = Jinja2Templates(directory=ROOT / "templates")
 
 
+@app.get("/healthz")
+def healthz() -> PlainTextResponse:
+    return PlainTextResponse("ok\n")
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
     return FileResponse(ROOT / "static" / "favicon.svg", media_type="image/svg+xml")
@@ -1631,8 +1641,9 @@ if __name__ == "__main__":
     import uvicorn
 
     port = int(os.environ.get("PORT", "8000"))
-    print(f"Northwater demo is running at http://127.0.0.1:{port}")
+    host = listen_host()
+    print(f"Northwater demo is listening on {host}:{port}")
     print("Avery Chen    avery@northwater.demo")
     print("Jordan Hale   jordan@northwater.demo")
     print(f"Password      {DEMO_PASSWORD}")
-    uvicorn.run(app, host="127.0.0.1", port=port)
+    uvicorn.run(app, host=host, port=port)

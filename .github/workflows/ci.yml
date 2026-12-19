@@ -97,6 +97,20 @@ jobs:
             northwater-java/target/grype.json
           if-no-files-found: error
 
+  python-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and sign in
+        run: bash openshift/verify-image.sh python
+
+  java-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and sign in
+        run: bash openshift/verify-image.sh java
+
   secrets:
     runs-on: ubuntu-latest
     steps:

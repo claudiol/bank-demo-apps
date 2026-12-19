@@ -6,9 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.javalin.Javalin;
-import java.time.Duration;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -16,6 +16,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -26,6 +27,16 @@ import org.junit.jupiter.api.io.TempDir;
 class BankAppTest {
     private static final Pattern CSRF_FIELD = Pattern.compile("name=\"csrf\" value=\"([^\"]+)\"");
     private static final Pattern NONCE_FIELD = Pattern.compile("name=\"nonce\" value=\"([^\"]+)\"");
+
+    @Test
+    void listenHostUsesLoopbackUntilConfigured() {
+        String configured = System.getenv("NORTHWATER_HOST");
+        if (configured == null || configured.isBlank()) {
+            assertEquals(InetAddress.getLoopbackAddress().getHostAddress(), Northwater.listenHost());
+        } else {
+            assertEquals(configured.trim(), Northwater.listenHost());
+        }
+    }
 
     @Test
     void parsesAmounts() {
@@ -45,6 +56,10 @@ class BankAppTest {
         try {
             Ledger ledger = Ledger.open(database);
             Browser browser = new Browser("http://127.0.0.1:" + app.port());
+
+            HttpResponse<String> health = browser.get("/healthz", false);
+            assertEquals(200, health.statusCode());
+            assertEquals("ok\n", health.body());
 
             HttpResponse<String> login = browser.get("/", false);
             assertEquals(200, login.statusCode());
